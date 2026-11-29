@@ -2403,11 +2403,11 @@ public:
         }
       }
     }
-    const unsigned int totalIterations =
-        static_cast<unsigned int>(totalTime / timeStep);
-    const unsigned int writeEvery =
-        static_cast<unsigned int>(writeFrequency / timeStep);
-    const unsigned int expectedSamples = (totalIterations / writeEvery) + 2;
+    const std::size_t totalIterations =
+        static_cast<std::size_t>(totalTime / timeStep);
+    const std::size_t writeEvery =
+        static_cast<std::size_t>(writeFrequency / timeStep);
+    const std::size_t expectedSamples = (totalIterations / writeEvery) + 2;
     std::chrono::steady_clock::time_point begin =
         std::chrono::steady_clock::now();
     // pick a solver based on drivers
@@ -2417,12 +2417,12 @@ public:
     T next_write_time = 0.0;
     if (solver_mode != DORMAND_PRINCE) {
       // assign parameters
-      const unsigned int totalIterations =
-          static_cast<unsigned int>(totalTime / timeStep);
-      const unsigned int writeEvery =
-          static_cast<unsigned int>(writeFrequency / timeStep);
+      const std::size_t totalIterations =
+          static_cast<std::size_t>(totalTime / timeStep);
+      const std::size_t writeEvery =
+          static_cast<std::size_t>(writeFrequency / timeStep);
 
-      for (unsigned int i = 0; i < totalIterations; i++) {
+      for (std::size_t i = 0; i < totalIterations; i++) {
         t = i * timeStep;
         bool step_accepted = true;
         (*this.*runner)(solver, t, timeStep, step_accepted);
