@@ -787,6 +787,20 @@ class ScalarDriver:
         ...
 
     @staticmethod
+    def getArrayDriver(values: list[float], timeStep: float, constantValue: float = 0.0) -> ScalarDriver:
+        """Plays back pre-computed samples (e.g. a 1/f noise series) as a piecewise-constant signal.
+
+        Formula:
+        f(t) = constantValue + values[floor(t / timeStep)], held at the last sample after the end.
+        The sample is picked by time, so all stages of a multi-stage solver see the same value.
+
+        :param values: samples, one per timeStep, starting at t = 0
+        :param timeStep: time between samples (s)
+        :param constantValue: offset added to every sample
+        """
+        ...
+
+    @staticmethod
     def getPosSineDriver(constantValue: float, amplitude: float, frequency: float, phase: float) -> ScalarDriver:
         """Produces a positive sinusoidal signal with some offset (constantValue), amplitude frequency and phase offset.
         :param constantValue: vertical offset. The sine will oscillate around this value.

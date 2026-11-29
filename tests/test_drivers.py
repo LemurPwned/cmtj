@@ -139,3 +139,35 @@ def test_custom_on_junction(single_layer_mtj):
 def test_vector_axial_driver_is_static():
     driver = AxialDriver.getVectorAxialDriver(1, 2, 3)
     assert driver.getCurrentAxialDrivers(0) == CVector(1, 2, 3)
+
+
+def test_array_driver():
+    vals = [1.0, 2.0, 3.0]
+    d = ScalarDriver.getArrayDriver(vals, 1e-9, constantValue=10.0)
+    assert d.getCurrentScalarValue(0.0) == 11.0
+    assert d.getCurrentScalarValue(0.5e-9) == 11.0
+    assert d.getCurrentScalarValue(1.5e-9) == 12.0
+    assert d.getCurrentScalarValue(100e-9) == 13.0  # held at last sample
+    assert (d * 2).getCurrentScalarValue(1.5e-9) == 24.0  # scaling keeps samples
+    with pytest.raises(RuntimeError):
+        ScalarDriver.getArrayDriver([], 1e-9)
+    with pytest.raises(RuntimeError):
+        ScalarDriver.getArrayDriver(vals, 0.0)
+
+
+def test_array_driver_on_junction(single_layer_mtj):
+    junction, _ = single_layer_mtj
+    vals = [1e5 + i for i in range(10)]
+    junction.setLayerAnisotropyDriver("all", ScalarDriver.getArrayDriver(vals, 1e-9))
+    junction.runSimulation(10e-9, 1e-13, 1e-13, calculateEnergies=True)
+    log = junction.getLog()
+    t, k = log["time"], log["free_K"]
+    # K is logged from the step's last stage (t + dt), so allow the next sample at a boundary
+    assert all(kk in (vals[min(int(tt / 1e-9), 9)], vals[min(int(tt / 1e-9) + 1, 9)]) for tt, kk in zip(t, k))
+    assert set(k) == set(vals)
+
+
+def test_custom_driver_survives_scaling():
+    # operator* used to rebuild the driver without its callback
+    d = ScalarDriver.getCustomDriver(lambda t: 3.0) * 2
+    assert d.getCurrentScalarValue(0.0) == 3.0

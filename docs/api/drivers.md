@@ -73,3 +73,22 @@ junction.runSimulation(30e-9, 1e-13, 1e-13)
 ```
 
 After you've defined the driver these work just like any other driver.
+
+## Array driver (pre-computed signals, e.g. 1/f noise)
+
+`ScalarDriver.getArrayDriver(values, timeStep, constantValue=0)` plays back samples as a piecewise-constant signal,
+`f(t) = constantValue + values[floor(t / timeStep)]`, held at the last sample. No Python runs during the simulation,
+and all stages of a multi-stage solver see the same sample. Example: 1/f fluctuation of the anisotropy.
+
+```python
+import numpy as np
+from cmtj import ScalarDriver
+
+dt, n, K0 = 1e-11, 2**17, 3e5  # sample step (s), samples, mean K (J/m^3)
+f = np.fft.rfftfreq(n, dt)
+spec = np.zeros(len(f), complex)
+spec[1:] = (np.random.randn(len(f) - 1) + 1j * np.random.randn(len(f) - 1)) / np.sqrt(f[1:])  # 1/f in power
+dK = np.fft.irfft(spec, n)
+dK *= 1e-3 * K0 / dK.std()  # 0.1 % rms
+layer.setAnisotropyDriver(ScalarDriver.getArrayDriver(dK.tolist(), dt, constantValue=K0))
+```
