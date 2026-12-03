@@ -174,6 +174,7 @@ PYBIND11_MODULE(_cmtj, m) {
           .value("trapezoid", trapezoid)
           .value("gaussimpulse", gaussimpulse)
           .value("gaussstep", gaussstep)
+          .value("array", array)
           .value("custom", custom)
           .export_values();
      // Driver Class
@@ -205,7 +206,9 @@ PYBIND11_MODULE(_cmtj, m) {
                &DScalarDriver::getGaussianStepDriver, "constantValue"_a,
                "amplitude"_a, "t0"_a, "sigma"_a)
           .def_static("getCustomDriver", &DScalarDriver::getCustomDriver,
-               "callback"_a);
+               "callback"_a)
+          .def_static("getArrayDriver", &DScalarDriver::getArrayDriver,
+               "values"_a, "timeStep"_a, "constantValue"_a = 0.0);
 
      py::class_<DNullDriver, DScalarDriver>(m, "NullDriver")
           .def(py::init<>())
