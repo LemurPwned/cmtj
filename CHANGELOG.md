@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- FIX (behaviour change): multilayer `RK4` and `DormandPrince` now integrate all layers as one coupled system, so every Runge-Kutta stage sees the neighbouring layers at that same stage. Before, neighbours were frozen at the start of the step, which made coupled multilayers (IEC, IDMI, dipole, top/bottom reference) only first-order accurate in the time step and their results dependent on it. Coupled multilayer trajectories change accordingly; single-layer runs are unchanged.
+
 - SB `Solver.relax_field_path(Hpath, directions)`: equilibria along a field sweep (hysteresis loops) for many field directions at once, with all energy terms of the solver. Repeated calls with new parameter values are fast; `return_hessian=True` also returns the energy Hessian at each equilibrium; points that do not converge emit a RuntimeWarning. `clear_diode_cache()` frees these compiled functions too.
 
 - SB `Solver.create_energy` no longer returns an expression built with a previous `mu0` after `Constants.set_mu0`.

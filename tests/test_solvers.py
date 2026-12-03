@@ -89,3 +89,54 @@ def test_dormand_prince_multilayer_rejection_rollback():
     phase = np.abs(np.unwrap(np.arctan2(log["L0_my"], log["L0_mx"])))
     omega = constants.PhysicalConstants.gyromagnetic_ratio() * H
     assert np.abs(phase - omega * t).max() < 0.05
+
+
+def _af_bilayer(J: float = -1e-3):
+    """Two in-plane layers with antiferromagnetic coupling, started non-collinear."""
+    demag = [CVector(0, 0, 0), CVector(0, 0, 0), CVector(0, 0, 1.0)]
+    layers = [
+        Layer("L0", CVector(1, 0, 0.1), CVector(1, 0, 0), 1.0, 1e-9, 1e-14, demag, 0.01),
+        Layer("L1", CVector(-1, 0.3, -0.1), CVector(1, 0, 0), 1.0, 1e-9, 1e-14, demag, 0.01),
+    ]
+    junction = Junction(layers)
+    junction.setIECDriver("L0", "L1", ScalarDriver.getConstantDriver(J))
+    return junction
+
+
+def _final_mags(junction: Junction, dt: float, mode=SolverMode.RK4, total_time: float = 2e-10):
+    # pad total_time so that int(total_time / dt) does not drop the last step
+    junction.runSimulation(total_time * (1 + 1e-9), dt, total_time, solverMode=mode)
+    return np.array([[getattr(junction.getLayerMagnetisation(lid), c) for c in "xyz"] for lid in ("L0", "L1")])
+
+
+def test_multilayer_rk4_is_fourth_order():
+    """Coupled layers must see each other at every RK stage, not frozen at t."""
+    ref = _final_mags(_af_bilayer(), 2.5e-14)
+    dts = np.array([4e-13, 2e-13, 1e-13])
+    errs = np.array([np.abs(_final_mags(_af_bilayer(), dt) - ref).max() for dt in dts])
+    order = np.polyfit(np.log(dts), np.log(errs), 1)[0]
+    assert order == pytest.approx(4, abs=0.3)
+
+
+def test_multilayer_dormand_prince_matches_rk4_reference():
+    ref = _final_mags(_af_bilayer(), 2.5e-14)
+    junction = _af_bilayer()
+    params = AdaptiveIntegrationParams()
+    params.abs_tol = 1e-10
+    params.rel_tol = 1e-10
+    for lid in ("L0", "L1"):
+        junction.getLayer(lid).setAdaptiveParams(params)
+    dp = _final_mags(junction, 1e-13, SolverMode.DormandPrince)
+    assert np.abs(dp - ref).max() < 1e-6
+
+
+def test_uncoupled_multilayer_rk4_matches_single_layer():
+    """With no coupling, the multilayer RK4 must reproduce the single-layer one."""
+    bilayer = _af_bilayer(0.0)
+    single = []
+    for lid in ("L0", "L1"):
+        junction = Junction([bilayer.getLayer(lid)])
+        junction.runSimulation(2e-10 * (1 + 1e-9), 1e-13, 2e-10)
+        single.append([getattr(junction.getLayerMagnetisation(lid), c) for c in "xyz"])
+    multi = _final_mags(_af_bilayer(0.0), 1e-13)
+    np.testing.assert_allclose(multi, np.array(single), atol=1e-9)
