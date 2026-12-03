@@ -1212,6 +1212,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#array-driver-pre-computed-signals-eg-1f-noise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Array driver (pre-computed signals, e.g. 1/f noise)
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2017,6 +2028,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#array-driver-pre-computed-signals-eg-1f-noise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Array driver (pre-computed signals, e.g. 1/f noise)
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2095,6 +2117,21 @@ http://127.0.0.1:8000/cmtj/api/core/ -->
 <span class="n">junction</span><span class="o">.</span><span class="n">runSimulation</span><span class="p">(</span><span class="mf">30e-9</span><span class="p">,</span> <span class="mf">1e-13</span><span class="p">,</span> <span class="mf">1e-13</span><span class="p">)</span>
 </code></pre></div>
 <p>After you've defined the driver these work just like any other driver.</p>
+<h2 id="array-driver-pre-computed-signals-eg-1f-noise">Array driver (pre-computed signals, e.g. 1/f noise)</h2>
+<p><code>ScalarDriver.getArrayDriver(values, timeStep, constantValue=0)</code> plays back samples as a piecewise-constant signal,
+<code>f(t) = constantValue + values[floor(t / timeStep)]</code>, held at the last sample. No Python runs during the simulation,
+and all stages of a multi-stage solver see the same sample. Example: 1/f fluctuation of the anisotropy.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">cmtj</span><span class="w"> </span><span class="kn">import</span> <span class="n">ScalarDriver</span>
+
+<span class="n">dt</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="n">K0</span> <span class="o">=</span> <span class="mf">1e-11</span><span class="p">,</span> <span class="mi">2</span><span class="o">**</span><span class="mi">17</span><span class="p">,</span> <span class="mf">3e5</span>  <span class="c1"># sample step (s), samples, mean K (J/m^3)</span>
+<span class="n">f</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">fft</span><span class="o">.</span><span class="n">rfftfreq</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">dt</span><span class="p">)</span>
+<span class="n">spec</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">f</span><span class="p">),</span> <span class="nb">complex</span><span class="p">)</span>
+<span class="n">spec</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">randn</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">f</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">randn</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">f</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">))</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">f</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span>  <span class="c1"># 1/f in power</span>
+<span class="n">dK</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">fft</span><span class="o">.</span><span class="n">irfft</span><span class="p">(</span><span class="n">spec</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span>
+<span class="n">dK</span> <span class="o">*=</span> <span class="mf">1e-3</span> <span class="o">*</span> <span class="n">K0</span> <span class="o">/</span> <span class="n">dK</span><span class="o">.</span><span class="n">std</span><span class="p">()</span>  <span class="c1"># 0.1 % rms</span>
+<span class="n">layer</span><span class="o">.</span><span class="n">setAnisotropyDriver</span><span class="p">(</span><span class="n">ScalarDriver</span><span class="o">.</span><span class="n">getArrayDriver</span><span class="p">(</span><span class="n">dK</span><span class="o">.</span><span class="n">tolist</span><span class="p">(),</span> <span class="n">dt</span><span class="p">,</span> <span class="n">constantValue</span><span class="o">=</span><span class="n">K0</span><span class="p">))</span>
+</code></pre></div>
 
 
 
