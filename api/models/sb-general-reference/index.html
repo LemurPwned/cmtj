@@ -4269,7 +4269,7 @@ with i being the index of the layer.</p>
             <td>
               <div class="doc-md-description">
                 <p>list of interlayer DMI vectors, e.g. (0, 0, D).,
-ilD * (m1 x m2)</p>
+energy -ilD . (m_i x m_{i+1}), same convention as Junction.setIDMIDriver.</p>
               </div>
             </td>
             <td>
@@ -5319,7 +5319,7 @@ Goes (i)-(i+1), i = 0, 1, 2, ... with i being the index of the layer.</p>
 <span class="sd">        with i being the index of the layer.</span>
 <span class="sd">    :param J2: list of interlayer exchange constants.</span>
 <span class="sd">    :param ilD: list of interlayer DMI vectors, e.g. (0, 0, D).,</span>
-<span class="sd">        ilD * (m1 x m2)</span>
+<span class="sd">        energy -ilD . (m_i x m_{i+1}), same convention as Junction.setIDMIDriver.</span>
 <span class="sd">    :param H: external field.</span>
 <span class="sd">    :param Ndipole: list of dipole fields for each layer. Defaults to None.</span>
 <span class="sd">        Goes (i)-(i+1), i = 0, 1, 2, ... with i being the index of the layer.</span>

@@ -2410,6 +2410,9 @@
 <h2 id="unreleased">Unreleased</h2>
 <ul>
 <li>
+<p>FIX (behaviour change): interlayer DMI (<code>Junction.setIDMIDriver</code>) gave both layers of a pair the field of the same sign, so the torque was not conservative (with IDMI only and damping, two layers kept rotating instead of relaxing). The fields now both come from E = -D . (m_i x m_{i+1}) per unit area, i and i+1 in junction layer order, the same convention as the SB <code>Solver(ilD=...)</code>. The lower layer's field is unchanged and the upper layer's field changes sign, so simulations with IDMI give different results than before.</p>
+</li>
+<li>
 <p>SB <code>Solver.relax_field_path(Hpath, directions)</code>: equilibria along a field sweep (hysteresis loops) for many field directions at once, with all energy terms of the solver. Repeated calls with new parameter values are fast; <code>return_hessian=True</code> also returns the energy Hessian at each equilibrium; points that do not converge emit a RuntimeWarning. <code>clear_diode_cache()</code> frees these compiled functions too.</p>
 </li>
 <li>
