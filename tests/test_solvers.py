@@ -140,3 +140,35 @@ def test_uncoupled_multilayer_rk4_matches_single_layer():
         single.append([getattr(junction.getLayerMagnetisation(lid), c) for c in "xyz"])
     multi = _final_mags(_af_bilayer(0.0), 1e-13)
     np.testing.assert_allclose(multi, np.array(single), atol=1e-9)
+
+
+def _driven_phase(n_layers: int, dt: float, f: float = 4e9) -> float:
+    """Phase (deg) of the logged L0 m_y against a small sine field h_y(t) = sin(2 pi f t)."""
+    demag = [CVector(0, 0, 0), CVector(0, 0, 0), CVector(0, 0, 1.0)]
+    layers = [
+        Layer(f"L{i}", CVector(1, 0, 0), CVector(1, 0, 0), 1.0, 1e-9, 1e-14, demag, 0.05) for i in range(n_layers)
+    ]
+    junction = Junction(layers)
+    if n_layers > 1:
+        junction.setIECDriver("L0", "L1", ScalarDriver.getConstantDriver(1e-4))
+    junction.setLayerExternalFieldDriver(
+        "all",
+        AxialDriver(
+            ScalarDriver.getConstantDriver(100e3),
+            ScalarDriver.getSineDriver(0, 100, f, 0),
+            NullDriver(),
+        ),
+    )
+    junction.runSimulation(6e-9, dt, 1e-12)
+    log = junction.getLog()
+    t, my = np.asarray(log["time"]), np.asarray(log["L0_my"])
+    keep = t > 3e-9
+    w = 2 * np.pi * f * t[keep]
+    (a, b, _), *_ = np.linalg.lstsq(np.column_stack([np.sin(w), np.cos(w), np.ones_like(w)]), my[keep], rcond=None)
+    return np.degrees(np.arctan2(b, a))
+
+
+@pytest.mark.parametrize("n_layers", [1, 2])
+def test_logged_magnetisation_and_time_refer_to_same_instant(n_layers):
+    """A one-step lag between logged m and time shows up as a 2 pi f dt phase shift."""
+    assert _driven_phase(n_layers, 1e-12) == pytest.approx(_driven_phase(n_layers, 1e-13), abs=0.05)

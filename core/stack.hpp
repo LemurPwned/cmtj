@@ -87,7 +87,8 @@ private:
 
     const auto resistance = junctionList[junctionIndex].getMagnetoresistance();
     timeResistances[junctionIndex] = resistance[0];
-    timeCurrents[junctionIndex] = localDriver.getCurrentScalarValue(t);
+    T tNext = t + timeStep; // resistance above is at the end of the step
+    timeCurrents[junctionIndex] = localDriver.getCurrentScalarValue(tNext);
   }
 
   void logSimulationStep(unsigned int iteration, unsigned int writeEvery, T t,
@@ -95,10 +96,12 @@ private:
                          const std::vector<T> &timeCurrents,
                          const std::vector<T> &timeEffectiveCoupling) {
     if (!(iteration % writeEvery)) {
+      // the step advanced m to t + timeStep: log it at that instant
+      T tLog = t + timeStep;
       const T magRes = this->calculateStackResistance(timeResistances);
-      this->logStackData(t, magRes, timeCurrents, timeEffectiveCoupling);
+      this->logStackData(tLog, magRes, timeCurrents, timeEffectiveCoupling);
       for (auto &jun : this->junctionList)
-        jun.logLayerParams(t, timeStep, false);
+        jun.logLayerParams(tLog, timeStep, false);
     }
   }
 

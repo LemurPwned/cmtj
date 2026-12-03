@@ -3,6 +3,7 @@
 ## Unreleased
 
 - FIX (behaviour change): multilayer `RK4` and `DormandPrince` now integrate all layers as one coupled system, so every Runge-Kutta stage sees the neighbouring layers at that same stage. Before, neighbours were frozen at the start of the step, which made coupled multilayers (IEC, IDMI, dipole, top/bottom reference) only first-order accurate in the time step and their results dependent on it. Coupled multilayer trajectories change accordingly; single-layer runs are unchanged.
+- FIX (behaviour change, log timing): fixed-step runs (`Junction`, `Stack`, `GroupInteraction`, `Reservoir`) logged the magnetisation after a step under the time at the start of that step, so logged `m` lagged `time` (and anything derived from it, e.g. a sine drive) by one `dt`. This gave a spurious phase of 2πf·dt (1.3° at 4 GHz for dt = 1 ps). Log `time` is now the end of the step. With `calculateEnergies=True`, the logged fields and driver values are re-evaluated at that instant, and Stack `I_*` logs the current at that instant too. Logged times are shifted by +dt; time windows cut from the log (e.g. `t > wait_time`) may now include one more sample.
 
 - SB `Solver.relax_field_path(Hpath, directions)`: equilibria along a field sweep (hysteresis loops) for many field directions at once, with all energy terms of the solver. Repeated calls with new parameter values are fast; `return_hessian=True` also returns the energy Hessian at each equilibrium; points that do not converge emit a RuntimeWarning. `clear_diode_cache()` frees these compiled functions too.
 

@@ -1985,14 +1985,15 @@ public:
    * computation.
    */
   void logLayerParams(T &t, T timeStep, bool calculateEnergies = false) {
+    if (calculateEnergies) {
+      // the solver left the field/driver logs at its last stage; re-evaluate
+      // them at the logged time and magnetisation
+      coupledLLG(t, coupledState(), timeStep);
+    }
     for (const auto &layer : this->layers) {
       const std::string lId = layer.id;
 
       if (calculateEnergies) {
-        // TODO: avoid recomputation at a cost of a slight error
-        // recompute the current Heff to avoid shadow persistence of the layer
-        // parameters const CVector<T> heff = calculateHeff(t, timeStep,
-        // layer.m, layer.bottom, layer.top);
         this->log[lId + "_K"].emplace_back(layer.K_log);
         this->log[lId + "_K2"].emplace_back(layer.K2_log);
         this->log[lId + "_Jbottom"].emplace_back(layer.Jbottom_log);
@@ -2555,7 +2556,9 @@ public:
         (*this.*runner)(solver, t, timeStep, step_accepted);
 
         if (!(i % writeEvery)) {
-          logLayerParams(t, timeStep, calculateEnergies);
+          // the step advanced m to t + timeStep: log it at that instant
+          T tLog = t + timeStep;
+          logLayerParams(tLog, timeStep, calculateEnergies);
         }
       }
     } else {
