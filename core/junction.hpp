@@ -1988,7 +1988,8 @@ public:
     if (calculateEnergies) {
       // the solver left the field/driver logs at its last stage; re-evaluate
       // them at the logged time and magnetisation
-      coupledLLG(t, coupledState(), timeStep);
+      loadCoupledState();
+      coupledLLG(t, rkY, timeStep, rkTmp);
     }
     for (const auto &layer : this->layers) {
       const std::string lId = layer.id;
@@ -2099,8 +2100,23 @@ public:
     // the neighbours at that same stage, not frozen at time t
     if (functor == &Layer<T>::dormand_prince_step)
       coupledDormandPrinceStep(t, timeStep, step_accepted);
-    else
+    else if (functor == &Layer<T>::rk4_step)
       coupledRK4Step(t, timeStep, step_accepted);
+    else
+      throw std::runtime_error(
+          "runMultiLayerSolver: unsupported solver for a coupled multilayer");
+  }
+
+  // Scratch for the coupled RK stages, reused across steps so the hot loop
+  // does not allocate. Sized by coupledSize().
+  std::vector<CVector<T>> rkY, rkTmp, rkOut;
+  std::array<std::vector<CVector<T>>, 7> rkK;
+
+  // n layer `mag`s, plus n `mag2` slots only when some layer is AFM
+  std::size_t coupledSize() const {
+    const bool anyAFM = std::any_of(this->layers.begin(), this->layers.end(),
+                                    [](const Layer<T> &l) { return l.isAFM; });
+    return anyAFM ? 2 * this->layerNo : this->layerNo;
   }
 
   /**
@@ -2108,10 +2124,10 @@ public:
    * State layout: y[i] is layer i's `mag`, y[layerNo + i] its `mag2` (only
    * used for AFM layers). Neighbours couple through their `mag`.
    */
-  std::vector<CVector<T>> coupledLLG(T t, const std::vector<CVector<T>> &y,
-                                     T timeStep) {
+  void coupledLLG(T t, const std::vector<CVector<T>> &y, T timeStep,
+                  std::vector<CVector<T>> &dydt) {
     const unsigned int n = this->layerNo;
-    std::vector<CVector<T>> dydt(2 * n);
+    dydt.resize(y.size());
     for (unsigned int i = 0; i < n; i++) {
       const CVector<T> bottom = (i == 0) ? CVector<T>() : y[i - 1];
       const CVector<T> top = (i == n - 1) ? CVector<T>() : y[i + 1];
@@ -2124,46 +2140,44 @@ public:
                                                               top, timeStep);
       }
     }
-    return dydt;
   }
 
   /**
    * @brief Explicit Runge-Kutta stages of the coupled junction:
    * k[s] = f(t + c[s] h, y + h sum_j a[s][j] k[j]).
    */
+  // Fills rkK[0..S) with the stages of rkY; uses rkTmp as scratch.
   template <std::size_t S>
-  std::array<std::vector<CVector<T>>, S>
-  coupledStages(T t, T h, const std::vector<CVector<T>> &y,
-                const std::array<T, S> &c,
-                const std::array<std::array<T, S>, S> &a) {
-    std::array<std::vector<CVector<T>>, S> k;
-    for (std::size_t s = 0; s < S; s++)
-      k[s] = coupledLLG(t + c[s] * h, coupledCombine(y, h, a[s], k, s), h);
-    return k;
+  void coupledStages(T t, T h, const std::array<T, S> &c,
+                     const std::array<std::array<T, S>, S> &a) {
+    for (std::size_t s = 0; s < S; s++) {
+      coupledCombine(rkY, h, a[s], s, rkTmp);
+      coupledLLG(t + c[s] * h, rkTmp, h, rkK[s]);
+    }
   }
 
-  // y + h sum_{j < stages} w[j] k[j]
+  // out = y + h sum_{j < stages} w[j] rkK[j]
   template <std::size_t S>
-  static std::vector<CVector<T>> coupledCombine(
-      const std::vector<CVector<T>> &y, T h, const std::array<T, S> &w,
-      const std::array<std::vector<CVector<T>>, S> &k, std::size_t stages = S) {
-    std::vector<CVector<T>> out = y;
+  void coupledCombine(const std::vector<CVector<T>> &y, T h,
+                      const std::array<T, S> &w, std::size_t stages,
+                      std::vector<CVector<T>> &out) const {
+    out = y; // same size every step: no reallocation
     for (std::size_t j = 0; j < stages; j++) {
       if (w[j] == 0)
         continue;
       for (std::size_t q = 0; q < y.size(); q++)
-        out[q] += k[j][q] * (h * w[j]);
+        out[q] += rkK[j][q] * (h * w[j]);
     }
-    return out;
   }
 
-  std::vector<CVector<T>> coupledState() const {
-    std::vector<CVector<T>> y(2 * this->layerNo);
+  void loadCoupledState() {
+    const std::size_t size = coupledSize();
+    rkY.resize(size);
     for (unsigned int i = 0; i < this->layerNo; i++) {
-      y[i] = this->layers[i].mag;
-      y[this->layerNo + i] = this->layers[i].mag2;
+      rkY[i] = this->layers[i].mag;
+      if (size > this->layerNo)
+        rkY[this->layerNo + i] = this->layers[i].mag2;
     }
-    return y;
   }
 
   void setCoupledState(std::vector<CVector<T>> &y) {
@@ -2187,10 +2201,10 @@ public:
                                                         {0., 0.5, 0., 0.},
                                                         {0., 0., 1., 0.}}};
     static constexpr std::array<T, 4> b{1. / 6., 1. / 3., 1. / 3., 1. / 6.};
-    const std::vector<CVector<T>> y = coupledState();
-    const auto k = coupledStages(t, timeStep, y, c, a);
-    std::vector<CVector<T>> yNext = coupledCombine(y, timeStep, b, k);
-    setCoupledState(yNext);
+    loadCoupledState();
+    coupledStages(t, timeStep, c, a);
+    coupledCombine(rkY, timeStep, b, b.size(), rkOut);
+    setCoupledState(rkOut);
     step_accepted = true;
   }
 
@@ -2214,10 +2228,11 @@ public:
          {9017. / 3168., -355. / 33., 46732. / 5247., 49. / 176.,
           -5103. / 18656., 0., 0.},
          b5}};
-    const std::vector<CVector<T>> y = coupledState();
-    const auto k = coupledStages(t, timeStep, y, c, a);
-    std::vector<CVector<T>> y5 = coupledCombine(y, timeStep, b5, k);
-    const std::vector<CVector<T>> y4 = coupledCombine(y, timeStep, b4, k);
+    loadCoupledState();
+    coupledStages(t, timeStep, c, a);
+    std::vector<CVector<T>> &y5 = rkOut, &y4 = rkTmp; // rkTmp free after stages
+    coupledCombine(rkY, timeStep, b5, b5.size(), y5);
+    coupledCombine(rkY, timeStep, b4, b4.size(), y4);
 
     // all layers share one step: accept only if every layer accepts, and
     // proceed with the smallest step size any layer proposes
@@ -2225,7 +2240,7 @@ public:
     T next_timestep = std::numeric_limits<T>::max();
     for (unsigned int i = 0; i < this->layerNo; i++) {
       const auto &l = this->layers[i];
-      const T ratio = l.dormandPrinceErrorRatio(y[i], y5[i] - y4[i]);
+      const T ratio = l.dormandPrinceErrorRatio(rkY[i], y5[i] - y4[i]);
       step_accepted = step_accepted && ratio <= 1.0;
       next_timestep =
           std::min(next_timestep, l.dormandPrinceNextTimestep(timeStep, ratio));
@@ -2573,7 +2588,6 @@ public:
         if (t + current_timestep > totalTime) {
           current_timestep = totalTime - t;
         }
-        consecutive_rejections = 0;
         // Check for NaN in timestep and fix it
         if (isnan(current_timestep) || isinf(current_timestep) ||
             current_timestep <= 0) {
@@ -2602,8 +2616,16 @@ public:
         // rejections
         if (!step_accepted && (current_timestep < min_timestep_threshold ||
                                consecutive_rejections >= max_rejections)) {
-          step_accepted = true;
-          consecutive_rejections = 0;
+          // a rejected step leaves m untouched: advance it with one RK4
+          // step of the attempted size so m and t stay in sync
+          SolverFn<T> rk4 = &Layer<T>::rk4_step;
+          T forced_timestep = attempted_timestep;
+          if (layerNo > 1)
+            runMultiLayerSolver(rk4, t, forced_timestep, step_accepted);
+          else
+            runSingleLayerSolver(rk4, t, forced_timestep, step_accepted);
+          // never propose below the floor, or dt shrinks towards 0 and t stalls
+          current_timestep = std::max(current_timestep, min_timestep_threshold);
           std::cout << "Warning: Forcing step acceptance after multiple "
                        "rejections or tiny timestep at t="
                     << t << ", dt=" << current_timestep << std::endl;

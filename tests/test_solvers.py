@@ -172,3 +172,30 @@ def _driven_phase(n_layers: int, dt: float, f: float = 4e9) -> float:
 def test_logged_magnetisation_and_time_refer_to_same_instant(n_layers):
     """A one-step lag between logged m and time shows up as a 2 pi f dt phase shift."""
     assert _driven_phase(n_layers, 1e-12) == pytest.approx(_driven_phase(n_layers, 1e-13), abs=0.05)
+
+
+@pytest.mark.parametrize("n_layers", [1, 2])
+def test_dormand_prince_forced_acceptance_advances_magnetisation(n_layers):
+    """With an unreachable tolerance every step is force-accepted.
+
+    m must advance with t (free precession phase = omega t), and dt must not
+    shrink to zero and stall the run.
+    """
+    H = 100e3
+    demag = [CVector(0, 0, 0)] * 3
+    params = AdaptiveIntegrationParams()
+    params.abs_tol = 1e-30
+    params.rel_tol = 1e-30
+    layers = [Layer(f"L{i}", CVector(1, 0, 0), CVector(0, 0, 1), 1.0, 1e-9, 1e-16, demag, 0.0) for i in range(n_layers)]
+    for layer in layers:
+        layer.setAdaptiveParams(params)
+    junction = Junction(layers)
+    for i in range(n_layers):
+        junction.setLayerExternalFieldDriver(f"L{i}", AxialDriver(0, 0, H))
+    junction.runSimulation(2e-12, 1e-13, 1e-13, solverMode=SolverMode.DormandPrince)
+    log = junction.getLog()
+    t = np.asarray(log["time"])
+    assert t[-1] == pytest.approx(2e-12, rel=1e-6)
+    phase = np.abs(np.unwrap(np.arctan2(log["L0_my"], log["L0_mx"])))
+    omega = constants.PhysicalConstants.gyromagnetic_ratio() * H
+    assert np.abs(phase - omega * t).max() < 1e-6
