@@ -126,9 +126,8 @@ for tau_scale in tqdm(tau_scales, desc="tau_scales"):
 
                     j.clearLog()
                     # add a small random field to the system (different for each thermal sample)
-                    if T != 0:
-                        # Use different random seed for each thermal sample
-                        np.random.seed(thermal_sample * 1000 + idx)
+                    # seed always (different per thermal sample): the perturbation is random even at T = 0
+                    np.random.seed(thermal_sample * 1000 + idx)
                     Hv_perturbed = Hv + np.random.randn(3) * 100
                     mag_init = CVector(*Hv_perturbed.tolist())
                     mag_init.normalize()

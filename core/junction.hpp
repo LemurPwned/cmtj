@@ -29,6 +29,7 @@
 #include <random>        // for mt19937, normal_distribution
 #include <stdexcept>     // for runtime_error, invalid_argument
 #include <string>        // for operator+, operator==, basic_string
+#include <tuple>         // for tie
 #include <type_traits>   // for enable_if<>::type
 #include <unordered_map> // for unordered_map
 #include <unordered_set> // for unordered_set
@@ -1086,6 +1087,22 @@ public:
   }
 
   /**
+   * @brief dm/dt of both AFM sublattices at the given state.
+   */
+  std::pair<CVector<T>, CVector<T>>
+  calculateLLGAFMSublattices(T t, const CVector<T> &m1, const CVector<T> &m2,
+                             const CVector<T> &bottom, const CVector<T> &top,
+                             T timeStep) {
+    // evaluate the AFM exchange driver once per stage and reuse for both
+    // sublattices, instead of re-querying it twice with an identical time
+    const T jafm = this->AFMExchangeDriver.getCurrentScalarValue(t);
+    this->Jafm_log = jafm;
+    return {
+        calculateLLGWithFieldTorqueAFM(t, m1, m2, bottom, top, timeStep, jafm),
+        calculateLLGWithFieldTorqueAFM(t, m2, m1, bottom, top, timeStep, jafm)};
+  }
+
+  /**
    * @brief Coupled RK4 step for the two AFM sublattices. Both `mag` and
    * `mag2` are advanced jointly since each sublattice's effective field
    * depends on the other's instantaneous state at every RK4 stage.
@@ -1095,17 +1112,8 @@ public:
     const CVector<T> m1_t = this->mag;
     const CVector<T> m2_t = this->mag2;
 
-    auto deriv =
-        [&](T t, const CVector<T> &m1,
-            const CVector<T> &m2) -> std::pair<CVector<T>, CVector<T>> {
-      // evaluate the AFM exchange driver once per stage and reuse for both
-      // sublattices, instead of re-querying it twice with an identical time
-      const T jafm = this->AFMExchangeDriver.getCurrentScalarValue(t);
-      this->Jafm_log = jafm;
-      return {calculateLLGWithFieldTorqueAFM(t, m1, m2, bottom, top, timeStep,
-                                             jafm),
-              calculateLLGWithFieldTorqueAFM(t, m2, m1, bottom, top, timeStep,
-                                             jafm)};
+    auto deriv = [&](T t, const CVector<T> &m1, const CVector<T> &m2) {
+      return calculateLLGAFMSublattices(t, m1, m2, bottom, top, timeStep);
     };
 
     const auto [d1k1, d2k1] = deriv(time, m1_t, m2_t);
@@ -1134,6 +1142,50 @@ public:
       throw std::runtime_error("NAN magnetisation");
     }
     return true;
+  }
+
+  /**
+   * @brief Dormand-Prince error ratio (accept if <= 1) of a step from `m_t`
+   * with 5th-minus-4th order difference `error`.
+   */
+  T dormandPrinceErrorRatio(const CVector<T> &m_t,
+                            const CVector<T> &error) const {
+    // Calculate tolerance based on absolute and relative tolerances
+    const T tol =
+        adaptiveParams.abs_tol + adaptiveParams.rel_tol * m_t.length();
+    T error_ratio = error.length() / tol;
+
+    // Prevent division by zero or other numerical issues
+    if (tol < 1e-15 || isnan(error_ratio) || isinf(error_ratio)) {
+      error_ratio = 10.0; // Force a smaller timestep but avoid NaN
+    }
+    return error_ratio;
+  }
+
+  /**
+   * @brief Dormand-Prince proposal for the next step size.
+   */
+  T dormandPrinceNextTimestep(T timeStep, T error_ratio) const {
+    // Step size control (error-based)
+    T factor = adaptiveParams.safety_factor * pow(1.0 / error_ratio, 0.2);
+
+    // Check for numerical errors in factor calculation
+    if (isnan(factor) || isinf(factor)) {
+      factor = adaptiveParams.min_factor; // Default to reducing timestep
+    }
+
+    // Limit the factor to avoid too large/small steps
+    factor = std::min(factor, adaptiveParams.max_factor);
+    factor = std::max(factor, adaptiveParams.min_factor);
+
+    // Calculate new step size
+    T new_timestep = timeStep * factor;
+
+    // Ensure new timestep is valid
+    if (isnan(new_timestep) || isinf(new_timestep) || new_timestep <= 0) {
+      new_timestep = timeStep * adaptiveParams.min_factor;
+    }
+    return new_timestep;
   }
 
   bool dormand_prince_step(T time, T &timeStep, const CVector<T> &bottom,
@@ -1212,38 +1264,8 @@ public:
                       k4 * (393.0 / 640.0) + k5 * (-92097.0 / 339200.0) +
                       k6 * (187.0 / 2100.0) + k7 * (1.0 / 40.0);
 
-    // Error estimation
-    CVector<T> error = m_t5 - m_t4;
-    T error_norm = error.length();
-
-    // Calculate tolerance based on absolute and relative tolerances
-    T tol = adaptiveParams.abs_tol + adaptiveParams.rel_tol * m_t.length();
-    T error_ratio = error_norm / tol;
-
-    // Prevent division by zero or other numerical issues
-    if (tol < 1e-15 || isnan(error_ratio) || isinf(error_ratio)) {
-      error_ratio = 10.0; // Force a smaller timestep but avoid NaN
-    }
-
-    // Step size control (error-based)
-    T factor = adaptiveParams.safety_factor * pow(1.0 / error_ratio, 0.2);
-
-    // Check for numerical errors in factor calculation
-    if (isnan(factor) || isinf(factor)) {
-      factor = adaptiveParams.min_factor; // Default to reducing timestep
-    }
-
-    // Limit the factor to avoid too large/small steps
-    factor = std::min(factor, adaptiveParams.max_factor);
-    factor = std::max(factor, adaptiveParams.min_factor);
-
-    // Calculate new step size
-    T new_timestep = timeStep * factor;
-
-    // Ensure new timestep is valid
-    if (isnan(new_timestep) || isinf(new_timestep) || new_timestep <= 0) {
-      new_timestep = timeStep * adaptiveParams.min_factor;
-    }
+    const T error_ratio = dormandPrinceErrorRatio(m_t, m_t5 - m_t4);
+    const T new_timestep = dormandPrinceNextTimestep(timeStep, error_ratio);
 
     // Accept or reject the step
     if (error_ratio <= 1.0) {
@@ -1429,7 +1451,6 @@ public:
 
   std::vector<T> Rx0, Ry0, AMR_X, AMR_Y, SMR_X, SMR_Y, AHE;
   std::unordered_map<std::string, std::vector<T>> log;
-  std::vector<CVector<T>> magCopiesBuffer;
 
   unsigned int logLength = 0;
   unsigned int layerNo;
@@ -1455,7 +1476,6 @@ public:
       }
       _ids.insert(layer.id);
     }
-    this->magCopiesBuffer.resize(this->layerNo + 2);
   }
   explicit Junction(std::vector<Layer<T>> layersToSet, T Rp, T Rap)
       : Junction(std::move(layersToSet)) {
@@ -1516,7 +1536,6 @@ public:
       throw std::invalid_argument(
           "Layers and Rx0, Ry, AMR, AMR and SMR must be of the same size!");
     }
-    this->magCopiesBuffer.resize(this->layerNo + 2);
     // this->fileSave = std::move(filename);
     this->MR_mode = STRIP;
   }
@@ -1962,14 +1981,16 @@ public:
    * computation.
    */
   void logLayerParams(T &t, T timeStep, bool calculateEnergies = false) {
+    if (calculateEnergies) {
+      // the solver left the field/driver logs at its last stage; re-evaluate
+      // them at the logged time and magnetisation
+      loadCoupledState();
+      coupledLLG(t, rkY, timeStep, rkTmp);
+    }
     for (const auto &layer : this->layers) {
       const std::string lId = layer.id;
 
       if (calculateEnergies) {
-        // TODO: avoid recomputation at a cost of a slight error
-        // recompute the current Heff to avoid shadow persistence of the layer
-        // parameters const CVector<T> heff = calculateHeff(t, timeStep,
-        // layer.m, layer.bottom, layer.top);
         this->log[lId + "_K"].emplace_back(layer.K_log);
         this->log[lId + "_K2"].emplace_back(layer.K2_log);
         this->log[lId + "_Jbottom"].emplace_back(layer.Jbottom_log);
@@ -2071,35 +2092,162 @@ public:
    * */
   void runMultiLayerSolver(SolverFn<T> &functor, T &t, T &timeStep,
                            bool &step_accepted) {
-    // Run solver for each layer and check if all steps were accepted
-    step_accepted = true;
-    auto &magCopies = this->magCopiesBuffer;
-    magCopies[0] = CVector<T>(); // First layer gets 0 vector coupled
-    // the first and the last layer get 0 vector coupled
-    for (unsigned int i = 0; i < this->layerNo; i++)
-      magCopies[i + 1] = this->layers[i].mag;
-    magCopies[this->layerNo + 1] =
-        CVector<T>(); // Last layer gets 0 vector coupled
+    // the layers are integrated as one coupled system: every RK stage sees
+    // the neighbours at that same stage, not frozen at time t
+    if (functor == &Layer<T>::dormand_prince_step)
+      coupledDormandPrinceStep(t, timeStep, step_accepted);
+    else if (functor == &Layer<T>::rk4_step)
+      coupledRK4Step(t, timeStep, step_accepted);
+    else
+      throw std::runtime_error(
+          "runMultiLayerSolver: unsupported solver for a coupled multilayer");
+  }
 
-    // every layer attempts the same step; adaptive solvers propose their own
-    // next step size, and the junction proceeds with the smallest one
-    T next_timestep = std::numeric_limits<T>::max();
-    for (unsigned int i = 0; i < layerNo; i++) {
-      T layerTimeStep = timeStep;
-      // If any layer rejects the step, the whole step is rejected
-      if (!(layers[i].*functor)(t, layerTimeStep, magCopies[i],
-                                magCopies[i + 2])) {
-        step_accepted = false;
+  // Scratch for the coupled RK stages, reused across steps so the hot loop
+  // does not allocate. Sized by coupledSize().
+  std::vector<CVector<T>> rkY, rkTmp, rkOut;
+  std::array<std::vector<CVector<T>>, 7> rkK;
+
+  // n layer `mag`s, plus n `mag2` slots only when some layer is AFM
+  std::size_t coupledSize() const {
+    const bool anyAFM = std::any_of(this->layers.begin(), this->layers.end(),
+                                    [](const Layer<T> &l) { return l.isAFM; });
+    return anyAFM ? 2 * this->layerNo : this->layerNo;
+  }
+
+  /**
+   * @brief dm/dt of the whole junction.
+   * State layout: y[i] is layer i's `mag`, y[layerNo + i] its `mag2` (only
+   * used for AFM layers). Neighbours couple through their `mag`.
+   */
+  void coupledLLG(T t, const std::vector<CVector<T>> &y, T timeStep,
+                  std::vector<CVector<T>> &dydt) {
+    const unsigned int n = this->layerNo;
+    dydt.resize(y.size());
+    for (unsigned int i = 0; i < n; i++) {
+      const CVector<T> bottom = (i == 0) ? CVector<T>() : y[i - 1];
+      const CVector<T> top = (i == n - 1) ? CVector<T>() : y[i + 1];
+      if (this->layers[i].isAFM) {
+        std::tie(dydt[i], dydt[n + i]) =
+            this->layers[i].calculateLLGAFMSublattices(t, y[i], y[n + i],
+                                                       bottom, top, timeStep);
+      } else {
+        dydt[i] = this->layers[i].calculateLLGWithFieldTorque(t, y[i], bottom,
+                                                              top, timeStep);
       }
-      next_timestep = std::min(next_timestep, layerTimeStep);
     }
+  }
 
-    if (!step_accepted) {
-      // roll back the layers that already accepted, so that all layers stay
-      // at the same time t
-      for (unsigned int i = 0; i < this->layerNo; i++)
-        this->layers[i].mag = magCopies[i + 1];
+  /**
+   * @brief Explicit Runge-Kutta stages of the coupled junction:
+   * k[s] = f(t + c[s] h, y + h sum_j a[s][j] k[j]).
+   */
+  // Fills rkK[0..S) with the stages of rkY; uses rkTmp as scratch.
+  template <std::size_t S>
+  void coupledStages(T t, T h, const std::array<T, S> &c,
+                     const std::array<std::array<T, S>, S> &a) {
+    for (std::size_t s = 0; s < S; s++) {
+      coupledCombine(rkY, h, a[s], s, rkTmp);
+      coupledLLG(t + c[s] * h, rkTmp, h, rkK[s]);
     }
+  }
+
+  // out = y + h sum_{j < stages} w[j] rkK[j]
+  template <std::size_t S>
+  void coupledCombine(const std::vector<CVector<T>> &y, T h,
+                      const std::array<T, S> &w, std::size_t stages,
+                      std::vector<CVector<T>> &out) const {
+    out = y; // same size every step: no reallocation
+    for (std::size_t j = 0; j < stages; j++) {
+      if (w[j] == 0)
+        continue;
+      for (std::size_t q = 0; q < y.size(); q++)
+        out[q] += rkK[j][q] * (h * w[j]);
+    }
+  }
+
+  void loadCoupledState() {
+    const std::size_t size = coupledSize();
+    rkY.resize(size);
+    for (unsigned int i = 0; i < this->layerNo; i++) {
+      rkY[i] = this->layers[i].mag;
+      if (size > this->layerNo)
+        rkY[this->layerNo + i] = this->layers[i].mag2;
+    }
+  }
+
+  void setCoupledState(std::vector<CVector<T>> &y) {
+    for (unsigned int i = 0; i < this->layerNo; i++) {
+      auto &l = this->layers[i];
+      y[i].normalize();
+      l.mag = y[i];
+      if (l.isAFM) {
+        y[this->layerNo + i].normalize();
+        l.mag2 = y[this->layerNo + i];
+      }
+      if (isnan(l.mag.x) || (l.isAFM && isnan(l.mag2.x)))
+        throw std::runtime_error("NAN magnetisation");
+    }
+  }
+
+  void coupledRK4Step(T t, T timeStep, bool &step_accepted) {
+    static constexpr std::array<T, 4> c{0., 0.5, 0.5, 1.};
+    static constexpr std::array<std::array<T, 4>, 4> a{{{0., 0., 0., 0.},
+                                                        {0.5, 0., 0., 0.},
+                                                        {0., 0.5, 0., 0.},
+                                                        {0., 0., 1., 0.}}};
+    static constexpr std::array<T, 4> b{1. / 6., 1. / 3., 1. / 3., 1. / 6.};
+    loadCoupledState();
+    coupledStages(t, timeStep, c, a);
+    coupledCombine(rkY, timeStep, b, b.size(), rkOut);
+    setCoupledState(rkOut);
+    step_accepted = true;
+  }
+
+  void coupledDormandPrinceStep(T t, T &timeStep, bool &step_accepted) {
+    // the error control below checks `mag` only: an AFM layer's `mag2` would
+    // be stepped unchecked, so reject it as the single-layer path does
+    if (coupledSize() > this->layerNo)
+      throw std::runtime_error(
+          "AFM layers only support the RK4 solver mode for now!");
+    static constexpr std::array<T, 7> c{0.,      1. / 5., 3. / 10., 4. / 5.,
+                                        8. / 9., 1.,      1.};
+    // 5th order weights; also the last row of `a` (FSAL)
+    static constexpr std::array<T, 7> b5{
+        35. / 384., 0., 500. / 1113., 125. / 192., -2187. / 6784.,
+        11. / 84.,  0.};
+    static constexpr std::array<T, 7> b4{
+        5179. / 57600.,    0.,           7571. / 16695., 393. / 640.,
+        -92097. / 339200., 187. / 2100., 1. / 40.};
+    static constexpr std::array<std::array<T, 7>, 7> a{
+        {{0., 0., 0., 0., 0., 0., 0.},
+         {1. / 5., 0., 0., 0., 0., 0., 0.},
+         {3. / 40., 9. / 40., 0., 0., 0., 0., 0.},
+         {44. / 45., -56. / 15., 32. / 9., 0., 0., 0., 0.},
+         {19372. / 6561., -25360. / 2187., 64448. / 6561., -212. / 729., 0., 0.,
+          0.},
+         {9017. / 3168., -355. / 33., 46732. / 5247., 49. / 176.,
+          -5103. / 18656., 0., 0.},
+         b5}};
+    loadCoupledState();
+    coupledStages(t, timeStep, c, a);
+    std::vector<CVector<T>> &y5 = rkOut, &y4 = rkTmp; // rkTmp free after stages
+    coupledCombine(rkY, timeStep, b5, b5.size(), y5);
+    coupledCombine(rkY, timeStep, b4, b4.size(), y4);
+
+    // all layers share one step: accept only if every layer accepts, and
+    // proceed with the smallest step size any layer proposes
+    step_accepted = true;
+    T next_timestep = std::numeric_limits<T>::max();
+    for (unsigned int i = 0; i < this->layerNo; i++) {
+      const auto &l = this->layers[i];
+      const T ratio = l.dormandPrinceErrorRatio(rkY[i], y5[i] - y4[i]);
+      step_accepted = step_accepted && ratio <= 1.0;
+      next_timestep =
+          std::min(next_timestep, l.dormandPrinceNextTimestep(timeStep, ratio));
+    }
+    if (step_accepted)
+      setCoupledState(y5);
     timeStep = next_timestep;
   }
 
@@ -2424,7 +2572,9 @@ public:
         (*this.*runner)(solver, t, timeStep, step_accepted);
 
         if (!(i % writeEvery)) {
-          logLayerParams(t, timeStep, calculateEnergies);
+          // the step advanced m to t + timeStep: log it at that instant
+          T tLog = t + timeStep;
+          logLayerParams(tLog, timeStep, calculateEnergies);
         }
       }
     } else {
@@ -2439,7 +2589,6 @@ public:
         if (t + current_timestep > totalTime) {
           current_timestep = totalTime - t;
         }
-        consecutive_rejections = 0;
         // Check for NaN in timestep and fix it
         if (isnan(current_timestep) || isinf(current_timestep) ||
             current_timestep <= 0) {
@@ -2468,8 +2617,16 @@ public:
         // rejections
         if (!step_accepted && (current_timestep < min_timestep_threshold ||
                                consecutive_rejections >= max_rejections)) {
-          step_accepted = true;
-          consecutive_rejections = 0;
+          // a rejected step leaves m untouched: advance it with one RK4
+          // step of the attempted size so m and t stay in sync
+          SolverFn<T> rk4 = &Layer<T>::rk4_step;
+          T forced_timestep = attempted_timestep;
+          if (layerNo > 1)
+            runMultiLayerSolver(rk4, t, forced_timestep, step_accepted);
+          else
+            runSingleLayerSolver(rk4, t, forced_timestep, step_accepted);
+          // never propose below the floor, or dt shrinks towards 0 and t stalls
+          current_timestep = std::max(current_timestep, min_timestep_threshold);
           std::cout << "Warning: Forcing step acceptance after multiple "
                        "rejections or tiny timestep at t="
                     << t << ", dt=" << current_timestep << std::endl;

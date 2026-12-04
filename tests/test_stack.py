@@ -242,3 +242,23 @@ def test_stack_top_id_keyword():
         stack = stack_type(junctions, topId="top")
         stack.setCouplingStrength(0.1)
         stack.runSimulation(1e-11, 1e-13, 1e-12)
+
+
+@pytest.mark.parametrize("kcl", [True, False])
+def test_stack_current_logged_at_logged_time(two_layer_mtj, kcl):
+    """I_0 must be the drive at the logged time, not one step earlier."""
+    junction, _ = two_layer_mtj
+    stack = SeriesStack([junction, junction], "free", "bottom", useKCL=kcl)
+    stack.setCouplingStrength(0.1)
+    f, amp = 1e9, 1e10
+    stack.setCoupledCurrentDriver(ScalarDriver.getSineDriver(0, amp, f, 0))
+    stack.runSimulation(2e-9, 1e-12, 1e-12)
+    log = stack.getLog()
+    t = np.asarray(log["time"])
+    drive = amp * np.sin(2 * pi * f * t)
+    C = np.asarray(log["C_0_1"])
+    if kcl:  # every junction carries I0 (1 + C)
+        np.testing.assert_allclose(log["I_0"], drive * (1 + C), rtol=1e-9, atol=1e-9 * amp)
+    else:  # first junction: bare drive; second: drive scaled by the cumulative coupling
+        np.testing.assert_allclose(log["I_0"], drive, rtol=1e-9, atol=1e-9 * amp)
+        np.testing.assert_allclose(log["I_1"], drive * C, rtol=1e-9, atol=1e-9 * amp)

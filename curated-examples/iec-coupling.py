@@ -9,7 +9,7 @@ which is essential for coupled spin-torque oscillators and synchronized switchin
 spintronic devices.
 
 CRITICAL SIMULATION MECHANISMS:
-1. IEC Interaction: Models antiferromagnetic coupling (negative J) that creates 
+1. IEC Interaction: Models antiferromagnetic coupling (negative J) that creates
    effective fields between layers proportional to their relative orientations
 2. Dual-Layer System: Two ferromagnetic layers with different properties coupled
    through IEC, enabling acoustic and optical oscillation modes
@@ -31,7 +31,7 @@ import contextlib
 import matplotlib.pyplot as plt
 import numpy as np
 
-from cmtj import AxialDriver, CVector, Junction, Layer, constantDriver
+from cmtj import AxialDriver, CVector, Junction, Layer, ScalarDriver, constantDriver
 
 with contextlib.suppress(ImportError):
     import scienceplots  # noqa: F401
@@ -41,7 +41,7 @@ with contextlib.suppress(ImportError):
 Ms1 = 1.0  # Free layer - typical from trajectory.ipynb
 Ms2 = 1.2  # Reference layer - typical from trajectory.ipynb
 
-# Anisotropy values 
+# Anisotropy values
 Ku1 = 300e3  # Free layer [J/m^3]
 Ku2 = 800e3  # Reference layer [J/m^3]
 
@@ -49,10 +49,10 @@ Ku2 = 800e3  # Reference layer [J/m^3]
 Kdir = CVector(0, 0, 1)
 
 # Low damping for sustained oscillationm
-damping1 = 0.011  
+damping1 = 0.011
 damping2 = 0.011
 
-# Standard thin film demagnetization tensor 
+# Standard thin film demagnetization tensor
 demag = [CVector(0, 0, 0), CVector(0, 0, 0), CVector(0, 0, 1.0)]
 
 # Create two coupled magnetic layers with perpendicular magnetization
@@ -85,15 +85,17 @@ l2.setAnisotropyDriver(constantDriver(Ku2))
 # Create junction with both layers
 junction = Junction([l1, l2])
 
-J_linear = -4e-5  # J/m²
+J_linear = -2e-4  # J/m²
 junction.setIECDriver("layer1", "layer2", constantDriver(J_linear))
 
 # Apply continuous oscillating field to sustain coupled oscillations
 # Use sinusoidal drive similar to VCMA example in trajectory.ipynb
-from cmtj import ScalarDriver
 
 # Oscillation parameters
-field_amplitude = 50e3  # A/m - moderate amplitude
+# operating point chosen well inside the sustained-oscillation regime: at the
+# previous J = -4e-5 J/m², 50 kA/m the bilayer was bistable and the solver
+# (or dt) decided whether it settled or kept oscillating
+field_amplitude = 30e3  # A/m - moderate amplitude
 oscillation_freq = 5e9  # 5 GHz - typical FMR frequency range
 bias_field = 100e3  # A/m - bias field in y direction to set operating point
 
@@ -154,7 +156,7 @@ with plt.style.context(["science", "no-latex"]):
     ax2.axhline(y=0, color="blue", linestyle="--", alpha=0.5, label="Parallel")
     ax2.set_xlabel("Time (ns)")
     ax2.set_ylabel("Interlayer Angle (degrees)")
-    ax2.set_title(f"$J_1$ = {J_linear*1e3:.2f} mJ/m², f = {oscillation_freq/1e9:.1f} GHz")
+    ax2.set_title(f"$J_1$ = {J_linear * 1e3:.2f} mJ/m², f = {oscillation_freq / 1e9:.1f} GHz")
     ax2.legend(fontsize=9)
     ax2.grid(True, alpha=0.3)
 
@@ -165,8 +167,8 @@ with plt.style.context(["science", "no-latex"]):
         bbox_inches="tight",
     )
 
-print(f"\nSimulation completed: {sim_time*1e9:.1f} ns")
-print(f"Oscillation frequency: {oscillation_freq/1e9:.1f} GHz")
+print(f"\nSimulation completed: {sim_time * 1e9:.1f} ns")
+print(f"Oscillation frequency: {oscillation_freq / 1e9:.1f} GHz")
 print(f"Final layer 1 my: {m1y[-1]:.4f}")
 print(f"Final layer 2 my: {m2y[-1]:.4f}")
 print(f"Final interlayer angle: {angle[-1]:.2f} degrees")
