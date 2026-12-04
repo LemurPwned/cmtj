@@ -112,6 +112,11 @@ def _final_mags(junction: Junction, dt: float, mode=SolverMode.RK4, total_time: 
 def test_multilayer_rk4_is_fourth_order():
     """Coupled layers must see each other at every RK stage, not frozen at t."""
     ref = _final_mags(_af_bilayer(), 2.5e-14)
+    # independent check that the coupling is integrated at all: Heun evaluates
+    # neighbours on its own path, and J changes the result at this level
+    heun = _final_mags(_af_bilayer(), 1e-15, SolverMode.Heun)
+    assert np.abs(ref - heun).max() < 1e-6
+    assert np.abs(ref - _final_mags(_af_bilayer(0.0), 2.5e-14)).max() > 1e-2
     dts = np.array([4e-13, 2e-13, 1e-13])
     errs = np.array([np.abs(_final_mags(_af_bilayer(), dt) - ref).max() for dt in dts])
     order = np.polyfit(np.log(dts), np.log(errs), 1)[0]
@@ -126,8 +131,19 @@ def test_multilayer_dormand_prince_matches_rk4_reference():
     params.rel_tol = 1e-10
     for lid in ("L0", "L1"):
         junction.getLayer(lid).setAdaptiveParams(params)
-    dp = _final_mags(junction, 1e-13, SolverMode.DormandPrince)
-    assert np.abs(dp - ref).max() < 1e-6
+    # start at a step where fixed-step RK4 misses this tolerance (~5e-6), so the
+    # test fails if DormandPrince silently falls back to fixed-step RK4
+    dp = _final_mags(junction, 4e-13, SolverMode.DormandPrince)
+    assert np.abs(dp - ref).max() < 1e-7
+    assert np.abs(_final_mags(_af_bilayer(), 4e-13) - ref).max() > 1e-7
+
+
+def test_multilayer_dormand_prince_rejects_afm():
+    demag = [CVector(0, 0, 0), CVector(0, 0, 0), CVector(0, 0, 1.0)]
+    fm = Layer("FM", CVector(1, 0, 0), CVector(1, 0, 0), 1.0, 1e-9, 1e-14, demag, 0.01)
+    afm = Layer.createAFMLayer("AFM", CVector(1, 0, 0), 1.0, 1e-9, 1e-14, demag, 0.01)
+    with pytest.raises(RuntimeError, match="AFM"):
+        Junction([fm, afm]).runSimulation(1e-11, 1e-13, 1e-12, solverMode=SolverMode.DormandPrince)
 
 
 def test_uncoupled_multilayer_rk4_matches_single_layer():

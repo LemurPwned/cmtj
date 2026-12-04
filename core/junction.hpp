@@ -2209,6 +2209,11 @@ public:
   }
 
   void coupledDormandPrinceStep(T t, T &timeStep, bool &step_accepted) {
+    // the error control below checks `mag` only: an AFM layer's `mag2` would
+    // be stepped unchecked, so reject it as the single-layer path does
+    if (coupledSize() > this->layerNo)
+      throw std::runtime_error(
+          "AFM layers only support the RK4 solver mode for now!");
     static constexpr std::array<T, 7> c{0.,      1. / 5., 3. / 10., 4. / 5.,
                                         8. / 9., 1.,      1.};
     // 5th order weights; also the last row of `a` (FSAL)
