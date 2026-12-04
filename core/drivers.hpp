@@ -26,6 +26,7 @@ enum UpdateType {
   trapezoid,
   gaussimpulse,
   gaussstep,
+  array,
   custom = 100
 };
 
@@ -69,6 +70,8 @@ private:
   T edgeTime = 0;
   T steadyTime = 0;
   pybind11::function m_callback;
+  std::vector<T> values; // samples of the array driver
+  T sampleStep = 0;      // time between consecutive samples
 
 protected:
   T stepUpdate(T amplitude, T time, T timeStart, T timeStop) {
@@ -260,6 +263,28 @@ public:
     return ScalarDriver(custom, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, callback);
   }
 
+  /**
+   * Array driver plays back pre-computed samples (e.g. a 1/f noise series)
+   * as a piecewise-constant signal: f(t) = constantValue + values[floor(t /
+   * timeStep)], held at the last sample past the end. The sample is picked by
+   * time, so every stage of a multi-stage solver (Heun, RK4) at the same t
+   * sees the same value, and no Python callback runs during the simulation.
+   * @param values: samples, one per timeStep, starting at t = 0
+   * @param timeStep: time between samples (s)
+   * @param constantValue: offset added to every sample
+   */
+  static ScalarDriver getArrayDriver(const std::vector<T> &values, T timeStep,
+                                     T constantValue = 0) {
+    if (values.empty())
+      throw std::runtime_error("Array driver needs at least one value");
+    if (timeStep <= 0)
+      throw std::runtime_error("Array driver timeStep must be positive");
+    ScalarDriver d(array, constantValue, 1);
+    d.values = values;
+    d.sampleStep = timeStep;
+    return d;
+  }
+
   bool isConstant() const { return this->update == constant; }
   T getConstantValue() const { return this->constantValue; }
 
@@ -311,6 +336,13 @@ public:
                      (1 + std::erf((time - this->timeStart) /
                                    (std::sqrt(2.0) * this->edgeTime)));
       break;
+    case array: {
+      const T idx = time < 0 ? 0 : std::floor(time / this->sampleStep);
+      const size_t i = idx >= this->values.size() ? this->values.size() - 1
+                                                  : static_cast<size_t>(idx);
+      returnValue += this->amplitude * this->values[i];
+      break;
+    }
     case custom: {
       // If it is, call the Python function
       pybind11::gil_scoped_acquire gil;
@@ -332,43 +364,25 @@ public:
                       1 ? this->constantValue : 0);
   }
 
-  // override multiplication operator
-  ScalarDriver<T> operator*(const T &val) {
-    return ScalarDriver<T>(this->update, this->constantValue * val,
-                           this->amplitude * val, this->frequency, this->phase,
-                           this->period, this->cycle, this->timeStart,
-                           this->timeStop, this->edgeTime, this->steadyTime);
-  }
-
+  // operators copy *this, so the callback and array samples are kept
   ScalarDriver<T> operator*(const T &val) const {
-    return ScalarDriver<T>(this->update, this->constantValue * val,
-                           this->amplitude * val, this->frequency, this->phase,
-                           this->period, this->cycle, this->timeStart,
-                           this->timeStop, this->edgeTime, this->steadyTime);
+    ScalarDriver<T> d(*this);
+    d *= val;
+    return d;
   }
 
-  // override *= operator
   ScalarDriver<T> operator*=(const T &val) {
     this->constantValue *= val;
     this->amplitude *= val;
     return *this;
   }
 
-  // override addition operator
-  ScalarDriver<T> operator+(const T &val) {
-    return ScalarDriver<T>(this->update, this->constantValue + val,
-                           this->amplitude + val, this->frequency, this->phase,
-                           this->period, this->cycle, this->timeStart,
-                           this->timeStop, this->edgeTime, this->steadyTime);
+  ScalarDriver<T> operator+(const T &val) const {
+    ScalarDriver<T> d(*this);
+    d += val;
+    return d;
   }
 
-  ScalarDriver operator+(const T &v) const {
-    // Use non-const operator+ here
-    return ScalarDriver<T>(this->update, this->constantValue + v,
-                           this->amplitude + v, this->frequency, this->phase,
-                           this->period, this->cycle, this->timeStart,
-                           this->timeStop, this->edgeTime, this->steadyTime);
-  };
   ScalarDriver<T> operator+=(const T &val) {
     this->constantValue += val;
     this->amplitude += val;

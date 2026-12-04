@@ -874,28 +874,22 @@ public:
   inline CVector<T> calculateIDMI_(const CVector<T> &Dvector,
                                    const CVector<T> &stepMag,
                                    const CVector<T> &coupledMag) {
-    // D * [(dm1/dm1x x m2) + (m1 x dm2/dm2x)]
-    // dm1/dm1x x m2 = (0, -mz, my)
-    // dm1/dm1y x m2 = (mz, 0, -mx)
-    // dm1/dm1z x m2 = (-my, mx, 0)
-    // E = D z * (m1 x m2) == D m1 (m2 x z)
-    // dE/dm1 = D m2 x z
+    // Field on m1 (the lower layer) from E = -D . (m1 x m2) [J/m^2]
+    // (same sign convention as IEC E = -J m1 . m2 and the SB Solver ilD):
+    // dE/dm1 = D x m2  ->  H1 = -(D x m2) / (Ms t)
     const T scale = -this->invMsThickness;
     return c_cross<T>(Dvector, coupledMag) * scale;
-    // const CVector<T> dm1crossm2(
-    //     c_dot(Dvector, CVector<T>(0, -coupledMag.z, coupledMag.y)),
-    //     c_dot(Dvector, CVector<T>(coupledMag.z, 0, -coupledMag.x)),
-    //     c_dot(Dvector, CVector<T>(-coupledMag.y, coupledMag.x, 0)));
-    // return dm1crossm2 / (this->Ms * this->thickness);
   }
 
   inline CVector<T> calculateIDMI(T time, const CVector<T> &stepMag,
                                   const CVector<T> &bottom,
                                   const CVector<T> &top) {
-    return calculateIDMI_(this->IDMIDriverBottom.getCurrentAxialDrivers(time),
-                          stepMag, bottom) +
-           calculateIDMI_(this->IDMIDriverTop.getCurrentAxialDrivers(time),
-                          stepMag, top);
+    // E is antisymmetric in (m1, m2): the upper layer of the pair gets the
+    // opposite sign, dE/dm2 = -(D x m1)
+    return calculateIDMI_(this->IDMIDriverTop.getCurrentAxialDrivers(time),
+                          stepMag, top) -
+           calculateIDMI_(this->IDMIDriverBottom.getCurrentAxialDrivers(time),
+                          stepMag, bottom);
   }
 
   /**
@@ -1857,6 +1851,8 @@ public:
    * Set IDMI interaction between two layers.
    * The names of the params are only for convention. The IDMI will be set
    * between bottomLayer or topLayer, order is irrelevant.
+   * Energy per unit area: E = -D . (m_i x m_{i+1}), with i, i+1 the order of
+   * the layers in the junction (same convention as the SB Solver ilD).
    * See Arregi et al, Nat. Comm. 2022: Large interlayer Dzyaloshinskii-Moriya
    * interactions across Ag-layers
    * @param bottomLayer: the first layer id
@@ -2551,11 +2547,11 @@ public:
         }
       }
     }
-    const unsigned int totalIterations =
-        static_cast<unsigned int>(totalTime / timeStep);
-    const unsigned int writeEvery =
-        static_cast<unsigned int>(writeFrequency / timeStep);
-    const unsigned int expectedSamples = (totalIterations / writeEvery) + 2;
+    const std::size_t totalIterations =
+        static_cast<std::size_t>(totalTime / timeStep);
+    const std::size_t writeEvery =
+        static_cast<std::size_t>(writeFrequency / timeStep);
+    const std::size_t expectedSamples = (totalIterations / writeEvery) + 2;
     std::chrono::steady_clock::time_point begin =
         std::chrono::steady_clock::now();
     // pick a solver based on drivers
@@ -2565,12 +2561,12 @@ public:
     T next_write_time = 0.0;
     if (solver_mode != DORMAND_PRINCE) {
       // assign parameters
-      const unsigned int totalIterations =
-          static_cast<unsigned int>(totalTime / timeStep);
-      const unsigned int writeEvery =
-          static_cast<unsigned int>(writeFrequency / timeStep);
+      const std::size_t totalIterations =
+          static_cast<std::size_t>(totalTime / timeStep);
+      const std::size_t writeEvery =
+          static_cast<std::size_t>(writeFrequency / timeStep);
 
-      for (unsigned int i = 0; i < totalIterations; i++) {
+      for (std::size_t i = 0; i < totalIterations; i++) {
         t = i * timeStep;
         bool step_accepted = true;
         (*this.*runner)(solver, t, timeStep, step_accepted);

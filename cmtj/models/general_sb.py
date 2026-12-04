@@ -646,7 +646,7 @@ class Solver:
         with i being the index of the layer.
     :param J2: list of interlayer exchange constants.
     :param ilD: list of interlayer DMI vectors, e.g. (0, 0, D).,
-        ilD * (m1 x m2)
+        energy -ilD . (m_i x m_{i+1}), same convention as Junction.setIDMIDriver.
     :param H: external field.
     :param Ndipole: list of dipole fields for each layer. Defaults to None.
         Goes (i)-(i+1), i = 0, 1, 2, ... with i being the index of the layer.
