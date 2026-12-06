@@ -78,8 +78,7 @@ private:
 
   void executeJunctionStep(std::size_t junctionIndex,
                            ScalarDriver<T> &localDriver, SimulationSetup &setup,
-                           T t, T timeStep, std::vector<T> &timeResistances,
-                           std::vector<T> &timeCurrents) {
+                           T t, T timeStep, std::vector<T> &timeResistances) {
     junctionList[junctionIndex].setLayerCurrentDriver("all", localDriver);
     bool step_accepted = true;
     (junctionList[junctionIndex].*(setup.localRunner))(setup.solver, t,
@@ -87,18 +86,56 @@ private:
 
     const auto resistance = junctionList[junctionIndex].getMagnetoresistance();
     timeResistances[junctionIndex] = resistance[0];
-    timeCurrents[junctionIndex] = localDriver.getCurrentScalarValue(t);
+  }
+
+  /**
+   * Stack currents I_j and couplings C_j at time t, from the junctions'
+   * present magnetisations. Same formulas as the KCL / non-KCL drive loops,
+   * so the logged values belong to the same instant as the logged m and R.
+   */
+  void evaluateStackCurrents(T t, std::vector<T> &currents,
+                             std::vector<T> &coupling) {
+    const std::size_t n = junctionList.size();
+    std::vector<CVector<T>> mags(n), pols(n);
+    storeMagnetisations(mags, pols, this->isTwoLayerMemberStack());
+    currents.resize(n);
+    coupling.resize(n - 1);
+    if (simulationMethod == &Stack<T>::runSimulationKCL) {
+      const T uncoupled = this->currentDriver.getCurrentScalarValue(t);
+      T total = uncoupled;
+      for (std::size_t j = 0; j + 1 < n; ++j) {
+        coupling[j] = this->getEffectiveCouplingStrength(
+            j, mags[j], mags[j + 1], pols[j], pols[j + 1]);
+        total += coupling[j] * uncoupled;
+      }
+      std::fill(currents.begin(), currents.end(), total);
+    } else {
+      T effectiveCoupling = 1;
+      for (std::size_t j = 0; j < n; ++j) {
+        if (j > 0) {
+          effectiveCoupling *=
+              (1 + this->getEffectiveCouplingStrength(
+                       j - 1, mags[j - 1], mags[j], pols[j - 1], pols[j]));
+          coupling[j - 1] = effectiveCoupling;
+        }
+        ScalarDriver<T> localDriver = this->currentDriver * effectiveCoupling;
+        localDriver.phaseShift(this->getPhaseOffset(j));
+        currents[j] = localDriver.getCurrentScalarValue(t);
+      }
+    }
   }
 
   void logSimulationStep(unsigned int iteration, unsigned int writeEvery, T t,
-                         T timeStep, const std::vector<T> &timeResistances,
-                         const std::vector<T> &timeCurrents,
-                         const std::vector<T> &timeEffectiveCoupling) {
+                         T timeStep, const std::vector<T> &timeResistances) {
     if (!(iteration % writeEvery)) {
+      // the step advanced m to t + timeStep: log m, R, I and C at that instant
+      T tLog = t + timeStep;
+      std::vector<T> timeCurrents, timeEffectiveCoupling;
+      evaluateStackCurrents(tLog, timeCurrents, timeEffectiveCoupling);
       const T magRes = this->calculateStackResistance(timeResistances);
-      this->logStackData(t, magRes, timeCurrents, timeEffectiveCoupling);
+      this->logStackData(tLog, magRes, timeCurrents, timeEffectiveCoupling);
       for (auto &jun : this->junctionList)
-        jun.logLayerParams(t, timeStep, false);
+        jun.logLayerParams(tLog, timeStep, false);
     }
   }
 
@@ -320,8 +357,6 @@ private:
     auto setup = initializeSimulation(totalTime, timeStep, writeFrequency);
 
     std::vector<T> timeResistances(junctionList.size());
-    std::vector<T> timeCurrents(junctionList.size());
-    std::vector<T> timeEffectiveCoupling(junctionList.size() - 1);
     std::vector<CVector<T>> frozenMags(junctionList.size());
     std::vector<CVector<T>> frozenPols(junctionList.size());
 
@@ -363,18 +398,16 @@ private:
                      junctionList[j - 1].getLayerMagnetisation(this->bottomId),
                      junctionList[j].getLayerMagnetisation(this->bottomId)));
           }
-          timeEffectiveCoupling[j - 1] = effectiveCoupling;
         }
         // set the current -- same for all layers
         // copy the driver and set the current value
         ScalarDriver<T> localDriver = this->currentDriver * effectiveCoupling;
         localDriver.phaseShift(this->getPhaseOffset(j));
 
-        executeJunctionStep(j, localDriver, setup, t, timeStep, timeResistances,
-                            timeCurrents);
+        executeJunctionStep(j, localDriver, setup, t, timeStep,
+                            timeResistances);
       }
-      logSimulationStep(i, setup.writeEvery, t, timeStep, timeResistances,
-                        timeCurrents, timeEffectiveCoupling);
+      logSimulationStep(i, setup.writeEvery, t, timeStep, timeResistances);
     }
   }
 
@@ -384,7 +417,6 @@ private:
     auto setup = initializeSimulation(totalTime, timeStep, writeFrequency);
 
     std::vector<T> timeResistances(junctionList.size());
-    std::vector<T> timeCurrents(junctionList.size());
     std::vector<T> timeEffectiveCoupling(junctionList.size() - 1);
     std::vector<CVector<T>> frozenMags(junctionList.size());
     std::vector<CVector<T>> frozenPols(junctionList.size());
@@ -414,11 +446,10 @@ private:
             ScalarDriver<T>::getConstantDriver(totalCurrent);
         localDriver.phaseShift(this->getPhaseOffset(j));
 
-        executeJunctionStep(j, localDriver, setup, t, timeStep, timeResistances,
-                            timeCurrents);
+        executeJunctionStep(j, localDriver, setup, t, timeStep,
+                            timeResistances);
       }
-      logSimulationStep(i, setup.writeEvery, t, timeStep, timeResistances,
-                        timeCurrents, timeEffectiveCoupling);
+      logSimulationStep(i, setup.writeEvery, t, timeStep, timeResistances);
     }
   }
 };

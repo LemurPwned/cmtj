@@ -199,8 +199,10 @@ public:
                            solver, step_accepted);
 
       if (!(i % writeEvery)) {
+        // the step advanced m to t + timeStep: log it at that instant
+        double tLog = t + timeStep;
         for (auto &jun : this->junctionList)
-          jun.logLayerParams(t, timeStep, false);
+          jun.logLayerParams(tLog, timeStep, false);
       }
     }
   }
@@ -458,7 +460,7 @@ public:
     for (unsigned int i = 0; i < totalIterations; i++) {
       double t = i * timeStep;
       runSolver(t, timeStep);
-      logReservoirkData(t);
+      logReservoirkData(t + timeStep);
     }
   }
 };

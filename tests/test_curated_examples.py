@@ -1010,8 +1010,8 @@ def test_cims_stability(update_reference):
                         j = Junction([free])
 
                         j.clearLog()
-                        if T != 0:
-                            np.random.seed(thermal_sample * 1000 + idx)
+                        # seed always: the initial perturbation below is random even at T = 0
+                        np.random.seed(thermal_sample * 1000 + idx)
                         Hv_perturbed = Hv + np.random.randn(3) * 100
                         mag_init = CVector(*Hv_perturbed.tolist())
                         mag_init.normalize()
