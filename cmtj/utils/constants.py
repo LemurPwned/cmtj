@@ -108,9 +108,8 @@ class Constants:
 
     @classmethod
     def set_gamma(cls, value: float) -> None:
-        """Set gamma factor [Hz/T]."""
-        if cls._use_cpp():
-            _cpp_constants.PhysicalConstants.set_gyromagnetic_ratio(value)
+        """Set gamma factor [Hz/T]; also sets the gyromagnetic ratio [m/As] = 2 pi gamma mu0 used by the solvers."""
+        cls.set_gyromagnetic_ratio(2 * math.pi * value * cls.mu0())
         cls._python_constants["gamma"] = value
 
     # Gamma (angular frequency)
