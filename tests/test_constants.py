@@ -1,3 +1,4 @@
+import math
 import pytest
 import cmtj
 
@@ -112,3 +113,15 @@ def reset_constants_after_each_test():
     yield  # This runs the test
     # Cleanup: reset to defaults after each test
     cmtj.constants.PhysicalConstants.resetToDefaults()
+
+
+def test_set_gamma_sets_gyromagnetic_ratio_in_m_per_As():
+    """set_gamma takes Hz/T; the solvers' gyromagnetic ratio is m/(A s) = 2 pi gamma mu0."""
+    from cmtj.utils.constants import Constants
+
+    g = Constants.gamma()
+    Constants.set_gamma(g)
+    assert Constants.gyromagnetic_ratio() == pytest.approx(2 * math.pi * g * Constants.mu0())
+    assert Constants.gyromagnetic_ratio() == pytest.approx(220880.0, rel=1e-2)
+    assert Constants.gamma_rad() == pytest.approx(2 * math.pi * g)
+    Constants.reset_to_defaults()
